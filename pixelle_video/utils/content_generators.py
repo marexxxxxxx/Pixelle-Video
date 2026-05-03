@@ -218,7 +218,7 @@ async def split_narration_script(
         split_mode: Splitting strategy
             - "paragraph": Split by double newline (\\n\\n), preserve single newlines within paragraphs
             - "line": Split by single newline (\\n), each line is a segment
-            - "sentence": Split by sentence-ending punctuation (。.!?！？)
+            - "sentence": Split by sentence-ending punctuation (.!?)
     
     Returns:
         List of narration segments
@@ -245,7 +245,7 @@ async def split_narration_script(
     
     elif split_mode == "sentence":
         # Split by sentence-ending punctuation
-        # Supports Chinese (。！？) and English (.!?)
+        # Supports Chinese and English punctuation
         # Use regex to split while keeping sentences intact
         cleaned = re.sub(r'\s+', ' ', script.strip())
         # Split on sentence-ending punctuation, keeping the punctuation with the sentence
