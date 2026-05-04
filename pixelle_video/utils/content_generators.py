@@ -472,8 +472,11 @@ def _parse_json(text: str) -> dict:
         Parsed JSON dict
         
     Raises:
-        json.JSONDecodeError: If no valid JSON found
+        json.JSONDecodeError, ValueError: If no valid JSON found or text is empty
     """
+    if not text:
+        raise ValueError("Received empty response from LLM")
+
     # Try direct parsing first
     try:
         return json.loads(text)
