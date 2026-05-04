@@ -97,7 +97,8 @@ async def generate_narrations_from_topic(
     topic: str,
     n_scenes: int = 5,
     min_words: int = 5,
-    max_words: int = 20
+    max_words: int = 20,
+    max_retries: int = 3
 ) -> List[str]:
     """
     Generate narrations from topic using LLM
@@ -108,6 +109,7 @@ async def generate_narrations_from_topic(
         n_scenes: Number of narrations to generate
         min_words: Minimum narration length
         max_words: Maximum narration length
+        max_retries: Maximum number of retries
     
     Returns:
         List of narration texts
@@ -123,21 +125,35 @@ async def generate_narrations_from_topic(
         max_words=max_words
     )
     
-    response = await llm_service(
-        prompt=prompt,
-        temperature=0.8,
-        max_tokens=2000
-    )
-    
-    logger.debug(f"LLM response: {response[:200]}...")
-    
-    # Parse JSON
-    result = _parse_json(response)
-    
-    if "narrations" not in result:
-        raise ValueError("Invalid response format: missing 'narrations' key")
-    
-    narrations = result["narrations"]
+    for attempt in range(1, max_retries + 1):
+        try:
+            response = await llm_service(
+                prompt=prompt,
+                temperature=0.8,
+                max_tokens=2000
+            )
+
+            logger.debug(f"LLM response: {response[:200]}...")
+
+            # Parse JSON
+            result = _parse_json(response)
+
+            if "narrations" not in result:
+                raise ValueError("Invalid response format: missing 'narrations' key")
+
+            narrations = result["narrations"]
+            break
+
+        except json.JSONDecodeError as e:
+            logger.error(f"Narration generation JSON parse error (attempt {attempt}/{max_retries}): {e}")
+            if attempt >= max_retries:
+                raise
+            logger.info("Retrying narration generation...")
+        except Exception as e:
+            logger.error(f"Narration generation error (attempt {attempt}/{max_retries}): {e}")
+            if attempt >= max_retries:
+                raise
+            logger.info("Retrying narration generation...")
     
     # Validate count
     if len(narrations) > n_scenes:
