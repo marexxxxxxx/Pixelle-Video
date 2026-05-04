@@ -144,15 +144,20 @@ async def generate_narrations_from_topic(
             narrations = result["narrations"]
             break
 
+        except ValueError as e:
+            logger.error(f"Narration generation format error (attempt {attempt}/{max_retries}): {e}")
+            if attempt >= max_retries:
+                raise RuntimeError(f"Narration generation failed after {max_retries} attempts: {e}") from e
+            logger.info("Retrying narration generation...")
         except json.JSONDecodeError as e:
             logger.error(f"Narration generation JSON parse error (attempt {attempt}/{max_retries}): {e}")
             if attempt >= max_retries:
-                raise
+                raise RuntimeError(f"Narration generation failed after {max_retries} attempts: Invalid JSON") from e
             logger.info("Retrying narration generation...")
         except Exception as e:
             logger.error(f"Narration generation error (attempt {attempt}/{max_retries}): {e}")
             if attempt >= max_retries:
-                raise
+                raise RuntimeError(f"Narration generation failed after {max_retries} attempts: {e}") from e
             logger.info("Retrying narration generation...")
     
     # Validate count
@@ -375,10 +380,20 @@ async def generate_image_prompts(
                 
                 break
                 
+            except ValueError as e:
+                logger.error(f"Batch {batch_idx} format error (attempt {attempt}/{max_retries}): {e}")
+                if attempt >= max_retries:
+                    raise RuntimeError(f"Batch {batch_idx} failed after {max_retries} attempts: {e}") from e
+                logger.info(f"Retrying batch {batch_idx}...")
             except json.JSONDecodeError as e:
                 logger.error(f"Batch {batch_idx} JSON parse error (attempt {attempt}/{max_retries}): {e}")
                 if attempt >= max_retries:
-                    raise
+                    raise RuntimeError(f"Batch {batch_idx} failed after {max_retries} attempts: Invalid JSON") from e
+                logger.info(f"Retrying batch {batch_idx}...")
+            except Exception as e:
+                logger.error(f"Batch {batch_idx} error (attempt {attempt}/{max_retries}): {e}")
+                if attempt >= max_retries:
+                    raise RuntimeError(f"Batch {batch_idx} failed after {max_retries} attempts: {e}") from e
                 logger.info(f"Retrying batch {batch_idx}...")
     
     logger.info(f"✅ Generated {len(all_prompts)} image prompts")
@@ -467,10 +482,20 @@ async def generate_video_prompts(
                 
                 break  # Success, move to next batch
             
-            except Exception as e:
-                logger.warning(f"✗ Batch {batch_idx} attempt {attempt} failed: {e}")
+            except ValueError as e:
+                logger.error(f"Batch {batch_idx} format error (attempt {attempt}/{max_retries}): {e}")
                 if attempt >= max_retries:
-                    raise
+                    raise RuntimeError(f"Batch {batch_idx} failed after {max_retries} attempts: {e}") from e
+                logger.info(f"Retrying batch {batch_idx}...")
+            except json.JSONDecodeError as e:
+                logger.error(f"Batch {batch_idx} JSON parse error (attempt {attempt}/{max_retries}): {e}")
+                if attempt >= max_retries:
+                    raise RuntimeError(f"Batch {batch_idx} failed after {max_retries} attempts: Invalid JSON") from e
+                logger.info(f"Retrying batch {batch_idx}...")
+            except Exception as e:
+                logger.error(f"Batch {batch_idx} error (attempt {attempt}/{max_retries}): {e}")
+                if attempt >= max_retries:
+                    raise RuntimeError(f"Batch {batch_idx} failed after {max_retries} attempts: {e}") from e
                 logger.info(f"Retrying batch {batch_idx}...")
     
     logger.info(f"✅ Generated {len(all_prompts)} video prompts")
@@ -514,6 +539,18 @@ def _parse_json(text: str) -> dict:
         except json.JSONDecodeError:
             pass
     
-    # If all fails, raise error
-    raise json.JSONDecodeError("No valid JSON found", text, 0)
+    # If all fails, provide an advanced error message
+    if not text or not text.strip():
+        raise ValueError(
+            "The LLM returned an empty response. This usually means the local model (like Ollama) "
+            "is still loading into memory, or the API is currently overloaded. Please try again in a few seconds."
+        )
+
+    # Provide a snippet of the problematic response
+    snippet = text[:200] + "..." if len(text) > 200 else text
+    raise ValueError(
+        f"The LLM returned a response that could not be parsed as valid JSON. "
+        f"This might happen if the model ignored the formatting instructions. "
+        f"Raw response snippet: {snippet!r}"
+    )
 
