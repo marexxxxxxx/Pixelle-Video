@@ -144,11 +144,11 @@ async def generate_narrations_from_topic(
             narrations = result["narrations"]
             break
 
-        except json.JSONDecodeError as e:
-            logger.error(f"Narration generation JSON parse error (attempt {attempt}/{max_retries}): {e}")
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.error(f"Narration generation parse error (attempt {attempt}/{max_retries}): {e}")
             if attempt >= max_retries:
                 raise
-            logger.info("Retrying narration generation...")
+            logger.info("Retrying narration generation from topic...")
         except Exception as e:
             logger.error(f"Narration generation error (attempt {attempt}/{max_retries}): {e}")
             if attempt >= max_retries:
@@ -171,7 +171,8 @@ async def generate_narrations_from_content(
     content: str,
     n_scenes: int = 5,
     min_words: int = 5,
-    max_words: int = 20
+    max_words: int = 20,
+    max_retries: int = 3
 ) -> List[str]:
     """
     Generate narrations from user-provided content using LLM
@@ -182,6 +183,7 @@ async def generate_narrations_from_content(
         n_scenes: Number of narrations to generate
         min_words: Minimum narration length
         max_words: Maximum narration length
+        max_retries: Maximum number of retries
     
     Returns:
         List of narration texts
@@ -197,19 +199,35 @@ async def generate_narrations_from_content(
         max_words=max_words
     )
     
-    response = await llm_service(
-        prompt=prompt,
-        temperature=0.8,
-        max_tokens=2000
-    )
-    
-    # Parse JSON
-    result = _parse_json(response)
-    
-    if "narrations" not in result:
-        raise ValueError("Invalid response format: missing 'narrations' key")
-    
-    narrations = result["narrations"]
+    for attempt in range(1, max_retries + 1):
+        try:
+            response = await llm_service(
+                prompt=prompt,
+                temperature=0.8,
+                max_tokens=2000
+            )
+
+            logger.debug(f"LLM response: {response[:200] if response else str(response)}...")
+
+            # Parse JSON
+            result = _parse_json(response)
+
+            if "narrations" not in result:
+                raise ValueError("Invalid response format: missing 'narrations' key")
+
+            narrations = result["narrations"]
+            break
+
+        except (json.JSONDecodeError, ValueError) as e:
+            logger.error(f"Narration generation parse error (attempt {attempt}/{max_retries}): {e}")
+            if attempt >= max_retries:
+                raise
+            logger.info("Retrying narration generation from content...")
+        except Exception as e:
+            logger.error(f"Narration generation error (attempt {attempt}/{max_retries}): {e}")
+            if attempt >= max_retries:
+                raise
+            logger.info("Retrying narration generation from content...")
     
     # Validate count
     if len(narrations) > n_scenes:
@@ -375,8 +393,13 @@ async def generate_image_prompts(
                 
                 break
                 
-            except json.JSONDecodeError as e:
-                logger.error(f"Batch {batch_idx} JSON parse error (attempt {attempt}/{max_retries}): {e}")
+            except (json.JSONDecodeError, ValueError) as e:
+                logger.error(f"Batch {batch_idx} JSON parse/value error (attempt {attempt}/{max_retries}): {e}")
+                if attempt >= max_retries:
+                    raise
+                logger.info(f"Retrying batch {batch_idx}...")
+            except Exception as e:
+                logger.error(f"Batch {batch_idx} unknown error (attempt {attempt}/{max_retries}): {e}")
                 if attempt >= max_retries:
                     raise
                 logger.info(f"Retrying batch {batch_idx}...")
@@ -489,7 +512,11 @@ def _parse_json(text: str) -> dict:
         
     Raises:
         json.JSONDecodeError: If no valid JSON found
+        ValueError: If text is empty or None
     """
+    if not text or not str(text).strip():
+        raise ValueError("Empty or None response received from LLM")
+
     # Try direct parsing first
     try:
         return json.loads(text)
