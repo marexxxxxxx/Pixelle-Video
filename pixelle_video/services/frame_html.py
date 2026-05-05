@@ -331,7 +331,7 @@ class HTMLFrameGenerator:
         """Shutdown the shared browser instance (call on app teardown)"""
         if cls._browser:
             try:
-                await cls._browser.close()
+                await asyncio.wait_for(cls._browser.close(), timeout=3.0)
             except Exception as e:
                 logger.debug(f"Error while closing browser (ignored): {e}")
             finally:
@@ -339,7 +339,7 @@ class HTMLFrameGenerator:
 
         if cls._playwright:
             try:
-                await cls._playwright.stop()
+                await asyncio.wait_for(cls._playwright.stop(), timeout=3.0)
             except Exception as e:
                 logger.debug(f"Error while stopping playwright (ignored): {e}")
             finally:
@@ -421,7 +421,7 @@ class HTMLFrameGenerator:
                     await page.screenshot(path=output_path, type='png', omit_background=True)
                 finally:
                     try:
-                        await page.close()
+                                await asyncio.wait_for(page.close(), timeout=2.0)
                     except Exception as e:
                         logger.debug(f"Error closing page (ignored): {e}")
 
