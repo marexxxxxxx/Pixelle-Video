@@ -490,8 +490,17 @@ def _parse_json(text: str) -> dict:
     Raises:
         json.JSONDecodeError, ValueError: If no valid JSON found or text is empty
     """
-    if not text:
-        raise ValueError("Received empty response from LLM")
+    if not text or not text.strip():
+        # This should rarely happen now due to validation in llm_service.py
+        # But keep as safety check
+        raise ValueError(
+            "Received empty response from LLM.\n\n"
+            "This usually indicates:\n"
+            "1. LLM server connection issues\n"
+            "2. Model not available or not loaded\n"
+            "3. Prompt too long for the model's context window\n\n"
+            "Check the logs above for more detailed diagnostic information."
+        )
 
     # Try direct parsing first
     try:
@@ -509,7 +518,7 @@ def _parse_json(text: str) -> dict:
             pass
     
     # Try to find any JSON object in the text
-    json_pattern = r'\{[^{}]*(?:"narrations"|"image_prompts")\s*:\s*\[[^\]]*\][^{}]*\}'
+    json_pattern = r'\{[^{}]*(?:"narrations"|"image_prompts"|"video_prompts")\s*:\s*\[[^\]]*\][^{}]*\}'
     match = re.search(json_pattern, text, re.DOTALL)
     if match:
         try:
@@ -517,6 +526,13 @@ def _parse_json(text: str) -> dict:
         except json.JSONDecodeError:
             pass
     
-    # If all fails, raise error
-    raise json.JSONDecodeError("No valid JSON found", text, 0)
+    # If all fails, provide helpful error message
+    logger.error(f"Failed to parse JSON from LLM response. First 500 chars: {text[:500]}")
+    raise json.JSONDecodeError(
+        f"No valid JSON found in LLM response.\n"
+        f"Response preview: {text[:200]}...\n\n"
+        f"This may indicate the LLM is not following the JSON format instructions.",
+        text,
+        0
+    )
 

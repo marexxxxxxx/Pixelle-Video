@@ -18,11 +18,14 @@ Supports structured output via response_type parameter (Pydantic model).
 
 import json
 import re
-from typing import Optional, Type, TypeVar, Union
+import asyncio
+from typing import Any, Optional, Type, TypeVar, Union
 
 from openai import AsyncOpenAI
 from pydantic import BaseModel
 from loguru import logger
+
+from pixelle_video.services.llm_diagnostics import LLMDiagnostics
 
 
 T = TypeVar("T", bound=BaseModel)
@@ -194,6 +197,16 @@ class LLMService:
                 )
                 
                 result = response.choices[0].message.content or ""
+                
+                # Validate response is not empty
+                if not result or not result.strip():
+                    await self._handle_empty_response(
+                        client=client,
+                        model=final_model,
+                        prompt=prompt,
+                        response=response
+                    )
+                
                 logger.debug(f"LLM response length: {len(result)} chars")
                 
                 return result
@@ -331,6 +344,130 @@ You MUST respond with ONLY a valid JSON object (no markdown, no extra text)."""
             print(f"Using model: {pixelle_video.llm.active}")
         """
         return self._get_config_value("model", "gpt-3.5-turbo")
+    
+    async def _handle_empty_response(
+        self,
+        client: AsyncOpenAI,
+        model: str,
+        prompt: str,
+        response: Any
+    ):
+        """
+        Handle empty response from LLM with diagnostics and helpful error message
+        
+        Args:
+            client: OpenAI client
+            model: Model name
+            prompt: The prompt that was sent
+            response: The response object from the API
+        
+        Raises:
+            ValueError: With detailed diagnostic information
+        """
+        base_url = str(client.base_url) if client.base_url else None
+        
+        # Log detailed information for debugging
+        logger.warning(f"Empty response from LLM (model={model}, base_url={base_url})")
+        logger.debug(f"Prompt length: {len(prompt)} chars")
+        logger.debug(f"Response object: {response}")
+        
+        # Run diagnostics if this is Ollama
+        error_message = "LLM returned empty response"
+        suggestion = None
+        
+        if LLMDiagnostics.is_ollama_url(base_url):
+            logger.info("Running Ollama diagnostics...")
+            try:
+                diagnostics = await LLMDiagnostics.diagnose_ollama_connection(base_url, model)
+                
+                if not diagnostics["server_reachable"]:
+                    error_message = diagnostics["error_message"]
+                    suggestion = diagnostics["suggestion"]
+                elif not diagnostics["model_available"]:
+                    error_message = diagnostics["error_message"]
+                    suggestion = diagnostics["suggestion"]
+                else:
+                    # Server and model are OK, but response is empty
+                    suggestion = LLMDiagnostics.get_empty_response_suggestion(base_url, model)
+            except Exception as diag_error:
+                logger.warning(f"Diagnostics failed: {diag_error}")
+                suggestion = LLMDiagnostics.get_empty_response_suggestion(base_url, model)
+        else:
+            suggestion = LLMDiagnostics.get_empty_response_suggestion(base_url, model)
+        
+        # Build comprehensive error message
+        full_error = f"{error_message}\n\n{suggestion}" if suggestion else error_message
+        
+        raise ValueError(full_error)
+    
+    async def _call_with_retry(
+        self,
+        client: AsyncOpenAI,
+        model: str,
+        prompt: str,
+        temperature: float,
+        max_tokens: int,
+        max_retries: int = 3,
+        **kwargs
+    ) -> str:
+        """
+        Call LLM with retry logic for transient failures
+        
+        Args:
+            client: OpenAI client
+            model: Model name
+            prompt: The prompt
+            temperature: Sampling temperature
+            max_tokens: Max tokens
+            max_retries: Maximum number of retry attempts
+            **kwargs: Additional parameters
+        
+        Returns:
+            LLM response text
+        
+        Raises:
+            Exception: If all retries fail
+        """
+        last_exception = None
+        
+        for attempt in range(1, max_retries + 1):
+            try:
+                response = await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": prompt}],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    **kwargs
+                )
+                
+                result = response.choices[0].message.content or ""
+                
+                # Validate response is not empty
+                if not result or not result.strip():
+                    if attempt < max_retries:
+                        logger.warning(f"Empty response on attempt {attempt}/{max_retries}, retrying...")
+                        await asyncio.sleep(2 ** attempt)  # Exponential backoff: 2s, 4s, 8s
+                        continue
+                    else:
+                        # Last attempt, run diagnostics
+                        await self._handle_empty_response(client, model, prompt, response)
+                
+                logger.debug(f"LLM response length: {len(result)} chars (attempt {attempt})")
+                return result
+            
+            except Exception as e:
+                last_exception = e
+                if attempt < max_retries:
+                    logger.warning(f"LLM call failed on attempt {attempt}/{max_retries}: {e}")
+                    await asyncio.sleep(2 ** attempt)  # Exponential backoff
+                else:
+                    logger.error(f"LLM call failed after {max_retries} attempts")
+                    raise
+        
+        # Should not reach here, but just in case
+        if last_exception:
+            raise last_exception
+        raise ValueError("LLM call failed with unknown error")
     
     def __repr__(self) -> str:
         """String representation"""

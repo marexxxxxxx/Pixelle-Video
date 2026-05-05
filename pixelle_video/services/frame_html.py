@@ -308,6 +308,9 @@ class HTMLFrameGenerator:
     async def _ensure_browser(cls):
         """Lazily initialize a shared Playwright browser instance"""
         if cls._browser is None or not cls._browser.is_connected():
+            if cls._browser is not None and not cls._browser.is_connected():
+                logger.warning("Browser disconnected, creating new instance")
+                await cls.close_browser()
             from playwright.async_api import async_playwright
             cls._playwright = await async_playwright().start()
             cls._browser = await cls._playwright.chromium.launch(
@@ -386,29 +389,38 @@ class HTMLFrameGenerator:
         
         logger.debug(f"Rendering HTML template to {output_path} (size: {self.width}x{self.height})")
         tmp_html_path = None
-        try:
-            browser = await self._ensure_browser()
-            page = await browser.new_page(
-                viewport={'width': self.width, 'height': self.height},
-                device_scale_factor=1,
-            )
+        
+        # Retry up to 2 times in case of browser transport issues
+        max_attempts = 2
+        for attempt in range(max_attempts):
             try:
-                # Write HTML to a temp file and navigate via file:// URL so that
-                # local file:// image references are loaded under the same origin.
-                fd, tmp_html_path = tempfile.mkstemp(suffix='.html', prefix='pv_frame_')
-                with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                    f.write(html)
+                browser = await self._ensure_browser()
+                page = await browser.new_page(
+                    viewport={'width': self.width, 'height': self.height},
+                    device_scale_factor=1,
+                )
+                try:
+                    # Write HTML to a temp file and navigate via file:// URL so that
+                    # local file:// image references are loaded under the same origin.
+                    fd, tmp_html_path = tempfile.mkstemp(suffix='.html', prefix='pv_frame_')
+                    with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                        f.write(html)
+                    
+                    await page.goto(Path(tmp_html_path).as_uri(), wait_until='networkidle')
+                    await page.screenshot(path=output_path, type='png', omit_background=True)
+                finally:
+                    await page.close()
+                    if tmp_html_path and os.path.exists(tmp_html_path):
+                        os.unlink(tmp_html_path)
                 
-                await page.goto(Path(tmp_html_path).as_uri(), wait_until='networkidle')
-                await page.screenshot(path=output_path, type='png', omit_background=True)
-            finally:
-                await page.close()
-                if tmp_html_path and os.path.exists(tmp_html_path):
-                    os.unlink(tmp_html_path)
-            
-            logger.info(f"Frame generated: {output_path}")
-            return output_path
-            
-        except Exception as e:
-            logger.error(f"Failed to render HTML template: {e}")
-            raise RuntimeError(f"HTML rendering failed: {e}")
+                logger.info(f"Frame generated: {output_path}")
+                return output_path
+                
+            except Exception as e:
+                logger.error(f"Failed to render HTML template (attempt {attempt + 1}/{max_attempts}): {e}")
+                # Reset browser so the next attempt creates a fresh instance
+                await self.close_browser()
+                if attempt == max_attempts - 1:
+                    raise RuntimeError(f"HTML rendering failed after {max_attempts} attempts: {e}")
+                logger.info("Retrying with fresh browser instance...")
+
