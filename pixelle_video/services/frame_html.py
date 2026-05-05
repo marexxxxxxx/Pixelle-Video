@@ -29,6 +29,8 @@ import os
 import re
 import tempfile
 import uuid
+import asyncio
+import traceback
 from typing import Dict, Any, Optional
 from pathlib import Path
 from loguru import logger
@@ -328,12 +330,21 @@ class HTMLFrameGenerator:
     async def close_browser(cls):
         """Shutdown the shared browser instance (call on app teardown)"""
         if cls._browser:
-            await cls._browser.close()
-            cls._browser = None
+            try:
+                await cls._browser.close()
+            except Exception as e:
+                logger.debug(f"Error while closing browser (ignored): {e}")
+            finally:
+                cls._browser = None
+
         if cls._playwright:
-            await cls._playwright.stop()
-            cls._playwright = None
-            logger.debug("Playwright browser closed")
+            try:
+                await cls._playwright.stop()
+            except Exception as e:
+                logger.debug(f"Error while stopping playwright (ignored): {e}")
+            finally:
+                cls._playwright = None
+                logger.debug("Playwright browser closed and reset")
 
     async def generate_frame(
         self,
@@ -390,8 +401,8 @@ class HTMLFrameGenerator:
         logger.debug(f"Rendering HTML template to {output_path} (size: {self.width}x{self.height})")
         tmp_html_path = None
         
-        # Retry up to 2 times in case of browser transport issues
-        max_attempts = 2
+        # Retry up to 4 times with exponential backoff in case of browser transport issues
+        max_attempts = 4
         for attempt in range(max_attempts):
             try:
                 browser = await self._ensure_browser()
@@ -409,18 +420,31 @@ class HTMLFrameGenerator:
                     await page.goto(Path(tmp_html_path).as_uri(), wait_until='networkidle')
                     await page.screenshot(path=output_path, type='png', omit_background=True)
                 finally:
-                    await page.close()
+                    try:
+                        await page.close()
+                    except Exception as e:
+                        logger.debug(f"Error closing page (ignored): {e}")
+
                     if tmp_html_path and os.path.exists(tmp_html_path):
-                        os.unlink(tmp_html_path)
+                        try:
+                            os.unlink(tmp_html_path)
+                        except Exception as e:
+                            logger.debug(f"Error unlinking temp HTML file (ignored): {e}")
                 
                 logger.info(f"Frame generated: {output_path}")
                 return output_path
                 
             except Exception as e:
-                logger.error(f"Failed to render HTML template (attempt {attempt + 1}/{max_attempts}): {e}")
+                # Log full traceback for debugging as requested by user
+                logger.error(f"Failed to render HTML template (attempt {attempt + 1}/{max_attempts}): {e}\n{traceback.format_exc()}")
+
                 # Reset browser so the next attempt creates a fresh instance
                 await self.close_browser()
+
                 if attempt == max_attempts - 1:
                     raise RuntimeError(f"HTML rendering failed after {max_attempts} attempts: {e}")
-                logger.info("Retrying with fresh browser instance...")
+
+                backoff_time = min(2 ** attempt, 8)  # 1s, 2s, 4s
+                logger.info(f"Retrying with fresh browser instance in {backoff_time}s...")
+                await asyncio.sleep(backoff_time)
 
