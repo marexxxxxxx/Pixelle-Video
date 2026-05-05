@@ -195,6 +195,7 @@ class LLMService:
                 
                 result = response.choices[0].message.content or ""
                 logger.debug(f"LLM response length: {len(result)} chars")
+                logger.info(f"Raw LLM response:\n{result}")
                 
                 return result
         
@@ -245,6 +246,7 @@ class LLMService:
         content = response.choices[0].message.content or ""
         
         logger.debug(f"Structured output response length: {len(content)} chars")
+        logger.info(f"Raw structured LLM response:\n{content}")
         
         # Parse JSON from response content
         return self._parse_response_as_model(content, response_type)
@@ -317,7 +319,7 @@ You MUST respond with ONLY a valid JSON object (no markdown, no extra text)."""
             except json.JSONDecodeError:
                 pass
         
-        raise ValueError(f"Failed to parse LLM response as {response_type.__name__}: {content[:200]}...")
+        raise ValueError(f"Failed to parse LLM response as {response_type.__name__}:\n{content}")
     
     @property
     def active(self) -> str:

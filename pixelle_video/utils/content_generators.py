@@ -491,7 +491,7 @@ def _parse_json(text: str) -> dict:
         json.JSONDecodeError, ValueError: If no valid JSON found or text is empty
     """
     if not text:
-        raise ValueError("Received empty response from LLM")
+        raise ValueError(f"Received empty response from LLM. Raw text: {text!r}")
 
     # Try direct parsing first
     try:
@@ -509,7 +509,7 @@ def _parse_json(text: str) -> dict:
             pass
     
     # Try to find any JSON object in the text
-    json_pattern = r'\{[^{}]*(?:"narrations"|"image_prompts")\s*:\s*\[[^\]]*\][^{}]*\}'
+    json_pattern = r'\{[^{}]*(?:"narrations"|"image_prompts"|"video_prompts")\s*:\s*\[[^\]]*\][^{}]*\}'
     match = re.search(json_pattern, text, re.DOTALL)
     if match:
         try:
@@ -518,5 +518,5 @@ def _parse_json(text: str) -> dict:
             pass
     
     # If all fails, raise error
-    raise json.JSONDecodeError("No valid JSON found", text, 0)
+    raise ValueError(f"No valid JSON found. Raw LLM response:\n{text}")
 
