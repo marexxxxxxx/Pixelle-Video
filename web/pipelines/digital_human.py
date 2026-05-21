@@ -302,7 +302,7 @@ class DigitalHumanPipelineUI(PipelineUI):
             logger.info(f"🔧 The obtained TTS parameters:")
             logger.info(f"  - tts_voice: {tts_voice}")
             logger.info(f"  - tts_speed: {tts_speed}")
-            logger.info(f"  - video_params中的tts_voice: {video_params.get('tts_voice', 'NOT_FOUND')}")
+            logger.info(f"  - tts_voice in video_params: {video_params.get('tts_voice', 'NOT_FOUND')}")
             logger.info(f"  - video_params: {video_params}")
             
             # Validation
