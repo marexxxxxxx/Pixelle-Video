@@ -247,20 +247,44 @@ class LLMService:
         json_schema_instruction = self._get_json_schema_instruction(response_type)
         enhanced_prompt = f"{prompt}\n\n{json_schema_instruction}"
         
-        # Call LLM with enhanced prompt
-        response = await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": enhanced_prompt}],
-            temperature=temperature,
-            max_tokens=max_tokens,
-            **kwargs
-        )
-        content = response.choices[0].message.content or ""
+        last_exception = None
         
-        logger.debug(f"Structured output response length: {len(content)} chars")
+        for attempt in range(1, 4):
+            try:
+                # Call LLM with enhanced prompt
+                response = await client.chat.completions.create(
+                    model=model,
+                    messages=[{"role": "user", "content": enhanced_prompt}],
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    **kwargs
+                )
+                content = response.choices[0].message.content or ""
+
+                logger.debug(f"Structured output response length: {len(content)} chars (Attempt {attempt}/3)")
+
+                if not content.strip():
+                    error_msg = (
+                        "Received empty JSON response from LLM. "
+                        "If you are using a local model like Ollama, this often happens "
+                        "due to context length limits being exceeded, Out of Memory (OOM) errors, "
+                        "or the model failing to understand the JSON instruction."
+                    )
+                    logger.error(f"Attempt {attempt}/3: {error_msg}")
+                    raise RuntimeError(error_msg)
+
+                # Parse JSON from response content
+                return self._parse_response_as_model(content, response_type)
+
+            except (ValueError, RuntimeError) as e:
+                last_exception = e
+                logger.warning(f"Attempt {attempt}/3 failed with error: {e}")
+                if attempt == 3:
+                    raise last_exception
         
-        # Parse JSON from response content
-        return self._parse_response_as_model(content, response_type)
+        if last_exception:
+            raise last_exception
+        raise RuntimeError("Failed to get structured output from LLM")
     
     def _get_json_schema_instruction(self, response_type: Type[T]) -> str:
         """
@@ -330,7 +354,7 @@ You MUST respond with ONLY a valid JSON object (no markdown, no extra text)."""
             except json.JSONDecodeError:
                 pass
         
-        raise ValueError(f"Failed to parse LLM response as {response_type.__name__}: {content[:200]}...")
+        raise ValueError(f"Failed to parse LLM response as {response_type.__name__} (Length: {len(content)}): {content[:200]}...")
     
     @property
     def active(self) -> str:
